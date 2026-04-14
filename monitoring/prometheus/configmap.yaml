@@ -1,0 +1,113 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: monitoring
+  labels:
+    app: prometheus
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+      external_labels:
+        monitor: 'tastybites-monitor'
+
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets:
+                - alertmanager-service:9093
+
+    rule_files:
+      - /etc/prometheus/alert-rules.yml
+
+    scrape_configs:
+      # Scrape Prometheus itself
+      - job_name: 'prometheus'
+        static_configs:
+          - targets: ['localhost:9090']
+
+      # Scrape TastyBites app
+      - job_name: 'tastybites-app'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - tastybites
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod_name
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+
+      # Scrape Kubernetes API server
+      - job_name: 'kubernetes-apiservers'
+        kubernetes_sd_configs:
+          - role: endpoints
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: default;kubernetes;https
+
+      # Scrape Kubernetes Nodes
+      - job_name: 'kubernetes-nodes'
+        kubernetes_sd_configs:
+          - role: node
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - action: labelmap
+            regex: __meta_kubernetes_node_label_(.+)
+
+  alert-rules.yml: |
+    groups:
+      - name: tastybites-alerts
+        rules:
+          # Alert when pod is down
+          - alert: PodDown
+            expr: up{job="tastybites-app"} == 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "TastyBites pod is down"
+              description: "Pod {{ $labels.pod_name }} has been down for more than 1 minute."
+
+          # Alert when CPU is too high
+          - alert: HighCPUUsage
+            expr: rate(container_cpu_usage_seconds_total{namespace="tastybites"}[5m]) * 100 > 80
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High CPU usage detected"
+              description: "CPU usage is above 80% for more than 2 minutes."
+
+          # Alert when memory is too high
+          - alert: HighMemoryUsage
+            expr: container_memory_usage_bytes{namespace="tastybites"} / container_spec_memory_limit_bytes{namespace="tastybites"} * 100 > 85
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High Memory usage detected"
+              description: "Memory usage is above 85% for more than 2 minutes."
