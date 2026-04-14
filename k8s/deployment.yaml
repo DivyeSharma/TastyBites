@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tastybites-app
+  labels:
+    app: tastybites
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: tastybites
+  template:
+    metadata:
+      labels:
+        app: tastybites
+    spec:
+      containers:
+        - name: tastybites
+          image: tastybites:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"
